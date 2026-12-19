@@ -1,0 +1,20 @@
+# Render Blueprint: backend FastAPI (demo mode, SQLite seeded at boot, mock Odoo, LLM commentary off).
+# The Next.js frontend is deployed separately on Vercel (root directory: frontend, env BACKEND_URL = this service's URL).
+services:
+  - type: web
+    name: jewelry-copilot-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /docs
+    dockerCommand: sh ./start.sh
+    envVars:
+      - key: JIC_DATABASE_URL
+        value: sqlite:////tmp/demo.db
+      - key: JIC_OLLAMA_ENABLED
+        value: "false"
+      - key: JIC_ODOO_MODE
+        value: mock
+      - key: JIC_CORS_ORIGINS
+        value: "*"
