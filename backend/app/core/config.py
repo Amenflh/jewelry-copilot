@@ -4,6 +4,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -13,6 +14,15 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_prefix="JIC_", extra="ignore")
 
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'demo.db').as_posix()}"
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg3(cls, url: str) -> str:
+        """Hosted providers (Neon, Render...) hand out postgres:// URLs; SQLAlchemy needs the psycopg 3 driver name."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
+
     # Frozen reference date so that "today" / "this week" stay reproducible in the demo.
     as_of_date: date = date(2026, 12, 18)
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"

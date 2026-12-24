@@ -42,8 +42,11 @@ class Base(DeclarativeBase):
 
 def make_engine(url: str | None = None):
     url = url or get_settings().database_url
-    args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=args)
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False})
+    # Serverless Postgres (Neon) closes idle connections and may sit behind PgBouncer in transaction mode:
+    # test connections before use and do not rely on server-side prepared statements.
+    return create_engine(url, connect_args={"prepare_threshold": None}, pool_pre_ping=True)
 
 
 engine = make_engine()
@@ -54,20 +57,20 @@ _ro_engine = None
 
 
 def readonly_session() -> Session:
-    """Session for AI tools. Enforced read-only at three levels: DB connection flag (SQLite query_only /
-    PostgreSQL default_transaction_read_only), and an ORM flush guard that raises on any pending write."""
+    """Session for AI tools. Enforced read-only at three levels: DB flag (SQLite query_only /
+    PostgreSQL READ ONLY transactions), and an ORM flush guard that raises on any pending write."""
     global _ro_engine
     if _ro_engine is None:
         _ro_engine = make_engine()
-
-        @event.listens_for(_ro_engine, "connect")
-        def _set_read_only(dbapi_conn, _):  # noqa: ANN001
-            cur = dbapi_conn.cursor()
-            if _ro_engine.dialect.name == "sqlite":
+        if _ro_engine.dialect.name == "sqlite":
+            @event.listens_for(_ro_engine, "connect")
+            def _set_read_only(dbapi_conn, _):  # noqa: ANN001
+                cur = dbapi_conn.cursor()
                 cur.execute("PRAGMA query_only = ON")
-            else:
-                cur.execute("SET default_transaction_read_only = on")
-            cur.close()
+                cur.close()
+        else:
+            # Per-transaction READ ONLY: a session-level SET would leak to other clients through a transaction pooler.
+            _ro_engine = _ro_engine.execution_options(postgresql_readonly=True)
     session = Session(_ro_engine)
 
     @event.listens_for(session, "before_flush")
